@@ -22,6 +22,10 @@ python3 supermicro_ipmi_cert.py \
 | `--force-update`             | Upload even if the stored certificate dates already match         |
 | `--quiet` / `--debug`        | Output control                                                    |
 
+## Debug output
+
+`--debug` adds one log line per Redfish request with the method, URL path, HTTP status and response size. The tool's own messages, including the BMC's response text when an upload fails, are printed with or without it. Request headers, request bodies and response headers are not logged.
+
 ## Exit codes
 
 Exit code 0 means the BMC is serving the uploaded certificate (or genuinely had nothing to do); exit 2 means it is not — the caller should record a failed deployment and retry.
