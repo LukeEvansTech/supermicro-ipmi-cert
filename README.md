@@ -31,18 +31,37 @@ python3 supermicro_ipmi_cert.py \
   --key-file privkey.pem \
   --cert-file cert.pem \
   --username ADMIN \
-  --password '...'
+  --password '...' \
+  --ca-file ca.pem
 ```
 
 | Flag                         | Description                                                       |
 | ---------------------------- | ----------------------------------------------------------------- |
-| `--ipmi-url`                 | BMC base URL                                                      |
+| `--ipmi-url`                 | BMC base URL, `https://` only                                     |
 | `--model`                    | `X12`, `X13`, or `H13` (all share the same Redfish API)           |
 | `--key-file` / `--cert-file` | PEM private key and certificate (leaf is extracted automatically) |
 | `--username` / `--password`  | BMC account with admin access                                     |
+| `--ca-file`                  | Check the BMC's certificate against this PEM file                 |
+| `--pin-sha256`               | Accept only the certificate with this SHA-256 fingerprint         |
+| `--insecure`                 | Do not check the BMC's certificate                                |
 | `--no-reboot`                | Upload only; the new cert is NOT served until the BMC reboots     |
 | `--force-update`             | Upload even if the stored certificate dates already match         |
 | `--quiet` / `--debug`        | Output control                                                    |
+
+### Checking the BMC's certificate
+
+Pass one of `--ca-file`, `--pin-sha256` and `--insecure`. With the first two, the BMC's certificate is checked on every Redfish request before anything is sent. Without any of the three, the certificate is not checked and the tool prints a notice on stderr: a later major version will require one of them.
+
+- `--ca-file`: the BMC serves only its leaf certificate, so the file must hold the intermediate certificate as well as the root. It needs no change at a renewal as long as it holds the intermediate that issues the new certificate, which makes it the easier choice for renewals.
+- `--pin-sha256`: the fingerprint of the certificate the BMC serves _before_ the upload, so it changes with every deployment. Read it with:
+
+```console
+openssl s_client -connect bmc.example.com:443 </dev/null 2>/dev/null | openssl x509 -noout -fingerprint -sha256
+```
+
+See [docs/docs/usage.md](docs/docs/usage.md#checking-the-bmcs-certificate) for the details.
+
+### Exit codes
 
 Exit code 0 means the BMC is serving the uploaded certificate (or genuinely had nothing to do); exit 2 means it is not — the caller should record a failed deployment and retry.
 
