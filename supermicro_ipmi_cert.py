@@ -17,11 +17,13 @@ import logging
 import os
 import re
 import ssl
+import sys
 import time
 from datetime import datetime
 from urllib.parse import urlparse
 
 import requests
+from requests.adapters import HTTPAdapter
 
 REQUEST_TIMEOUT = 30.0
 # The SmcSSLCert.Upload action can take well over 30s on some BMC generations
@@ -29,12 +31,53 @@ REQUEST_TIMEOUT = 30.0
 # responding, and may bounce its web backend as part of it.
 UPLOAD_TIMEOUT = 180.0
 
+NO_CHECK_NOTICE = (
+    "NOTICE: the certificate of the BMC is not checked. Pass one of --ca-file, --pin-sha256 "
+    "or --insecure; a later major version will require one of the three."
+)
+
+
+class PinnedCertAdapter(HTTPAdapter):
+    """Only talks to a server whose certificate has the given SHA-256 fingerprint.
+
+    urllib3 compares the fingerprint after the TLS handshake and before it sends
+    the request, so nothing reaches a server that serves another certificate.
+    """
+
+    def __init__(self, fingerprint):
+        # The base class calls init_poolmanager(), so this has to be set first.
+        self.fingerprint = fingerprint
+        super().__init__()
+
+    def init_poolmanager(self, connections, maxsize, block=False, **pool_kwargs):
+        pool_kwargs["assert_fingerprint"] = self.fingerprint
+        super().init_poolmanager(connections, maxsize, block=block, **pool_kwargs)
+
+    def proxy_manager_for(self, proxy, **proxy_kwargs):
+        # requests builds a separate manager when a proxy is set in the environment.
+        proxy_kwargs["assert_fingerprint"] = self.fingerprint
+        return super().proxy_manager_for(proxy, **proxy_kwargs)
+
+
+def succeeded(response):
+    """
+    True for a 2xx answer. Redirects are not followed, and requests counts a 3xx
+    answer as ok, so an unfollowed redirect has to be ruled out here.
+    """
+    return response.ok and not 300 <= response.status_code < 400
+
 
 class RedfishIPMIUpdater:
     """IPMI certificate updater for Redfish-based Supermicro boards (X12/X13/H13)"""
 
-    def __init__(self, session, ipmi_url):
+    def __init__(self, session, ipmi_url, verify=False):
+        """
+        :param session: requests session, with a PinnedCertAdapter mounted for a pin
+        :param ipmi_url: base URL of the BMC
+        :param verify: path of a CA file, or False for no check against a CA
+        """
         self.session = session
+        self.verify = verify
         self.ipmi_url = ipmi_url.rstrip("/")
 
         # Redfish API endpoints
@@ -71,13 +114,14 @@ class RedfishIPMIUpdater:
                 data=json.dumps(login_data),
                 headers=request_headers,
                 timeout=REQUEST_TIMEOUT,
-                verify=False,
+                verify=self.verify,
+                allow_redirects=False,
             )
         except Exception as e:
             print(f"ERROR: Connection error during login: {e}")
             return False
 
-        if not result.ok:
+        if not succeeded(result):
             print(f"ERROR: Login failed with status code: {result.status_code}")
             print(f"ERROR: Response: {result.text}")
             return False
@@ -95,13 +139,17 @@ class RedfishIPMIUpdater:
 
         try:
             r = self.session.get(
-                self.cert_info_url, headers=request_headers, verify=False, timeout=REQUEST_TIMEOUT
+                self.cert_info_url,
+                headers=request_headers,
+                timeout=REQUEST_TIMEOUT,
+                verify=self.verify,
+                allow_redirects=False,
             )
         except Exception as e:
             print(f"ERROR: Error getting cert info: {e}")
             return False
 
-        if not r.ok:
+        if not succeeded(r):
             print(f"ERROR: Failed to get cert info: {r.status_code}")
             return False
 
@@ -181,7 +229,8 @@ class RedfishIPMIUpdater:
                 files=files_to_upload,
                 headers=request_headers,
                 timeout=UPLOAD_TIMEOUT,
-                verify=False,
+                verify=self.verify,
+                allow_redirects=False,
             )
         except Exception as e:
             print(f"ERROR: Upload error: {e}")
@@ -219,13 +268,14 @@ class RedfishIPMIUpdater:
                 data=json.dumps(reboot_data),
                 headers=request_headers,
                 timeout=REQUEST_TIMEOUT,
-                verify=False,
+                verify=self.verify,
+                allow_redirects=False,
             )
         except Exception as e:
             print(f"ERROR: Reboot error: {e}")
             return False
 
-        if not result.ok:
+        if not succeeded(result):
             print(f"ERROR: Reboot failed: {result.status_code}")
             return False
 
@@ -273,11 +323,28 @@ def wait_for_served_cert(host, expected_fingerprint, timeout_seconds=240, interv
     return False
 
 
+def https_url(value):
+    """argparse type for --ipmi-url"""
+    if not value.lower().startswith("https://"):
+        raise argparse.ArgumentTypeError("the URL must start with https://")
+    return value
+
+
+def sha256_pin(value):
+    """argparse type for --pin-sha256: 64 hex digits, colons and either case accepted"""
+    digits = value.replace(":", "").lower()
+    if not re.fullmatch(r"[0-9a-f]{64}", digits):
+        raise argparse.ArgumentTypeError("expected a SHA-256 fingerprint of 64 hex digits")
+    return digits
+
+
 def main():
     parser = argparse.ArgumentParser(
         description="Update Supermicro IPMI SSL certificate (Redfish API only)"
     )
-    parser.add_argument("--ipmi-url", required=True, help="Supermicro IPMI URL")
+    parser.add_argument(
+        "--ipmi-url", required=True, type=https_url, help="Supermicro IPMI URL (https:// only)"
+    )
     parser.add_argument(
         "--model", required=True, help="Board model: X12, X13, or H13 (all use Redfish)"
     )
@@ -285,6 +352,25 @@ def main():
     parser.add_argument("--cert-file", required=True, help="X.509 Certificate filename")
     parser.add_argument("--username", required=True, help="IPMI username with admin access")
     parser.add_argument("--password", required=True, help="IPMI user password")
+    # One of these at most: a pin already names the exact certificate, and urllib3
+    # skips the host name check of --ca-file when it is given a fingerprint.
+    cert_check = parser.add_mutually_exclusive_group()
+    cert_check.add_argument(
+        "--ca-file",
+        metavar="PATH",
+        help="Verify the certificate of the BMC against this PEM file. The BMC serves only its "
+        "leaf certificate, so the file must hold the intermediate as well as the root",
+    )
+    cert_check.add_argument(
+        "--pin-sha256",
+        metavar="HEX",
+        type=sha256_pin,
+        help="Accept only the certificate with this SHA-256 fingerprint (DER form, with or "
+        "without colons): the one the BMC serves now, before the upload",
+    )
+    cert_check.add_argument(
+        "--insecure", action="store_true", help="Do not check the certificate of the BMC"
+    )
     parser.add_argument(
         "--no-reboot", action="store_true", help="Skip IPMI reboot (manual reboot required)"
     )
@@ -303,6 +389,16 @@ def main():
     if not os.path.isfile(args.cert_file):
         print(f"ERROR: --cert-file '{args.cert_file}' doesn't exist!")
         exit(2)
+    if args.ca_file is not None:
+        if not os.path.isfile(args.ca_file):
+            print(f"ERROR: --ca-file '{args.ca_file}' doesn't exist!")
+            exit(2)
+        try:
+            # Reads the file the way the requests will, and fails on one without a certificate
+            ssl.create_default_context(cafile=args.ca_file)
+        except OSError as e:
+            print(f"ERROR: --ca-file '{args.ca_file}' can't be used: {e}")
+            exit(2)
 
     # Normalize URL
     if args.ipmi_url.endswith("/"):
@@ -328,17 +424,23 @@ def main():
         requests_log.setLevel(logging.DEBUG)
         requests_log.propagate = True
 
-    # Disable SSL warnings (IPMI certs are often self-signed)
-    requests.packages.urllib3.disable_warnings(
-        requests.packages.urllib3.exceptions.InsecureRequestWarning
-    )
+    if args.ca_file is None and args.pin_sha256 is None:
+        # Disable SSL warnings (IPMI certs are often self-signed)
+        requests.packages.urllib3.disable_warnings(
+            requests.packages.urllib3.exceptions.InsecureRequestWarning
+        )
+        if not args.insecure:
+            # On stderr and regardless of --quiet: a caller has to change its arguments
+            print(NO_CHECK_NOTICE, file=sys.stderr)
 
     # Create updater
     if not args.quiet:
         print(f"Board model is {model_display}")
 
     session = requests.session()
-    updater = RedfishIPMIUpdater(session, args.ipmi_url)
+    if args.pin_sha256 is not None:
+        session.mount("https://", PinnedCertAdapter(args.pin_sha256))
+    updater = RedfishIPMIUpdater(session, args.ipmi_url, verify=args.ca_file or False)
 
     if args.debug:
         debug_log = logging.getLogger("RedfishIPMIUpdater")

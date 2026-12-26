@@ -2,6 +2,7 @@
 
 import json
 import re
+import ssl
 import subprocess
 import sys
 import threading
@@ -25,28 +26,42 @@ UPLOAD_OK_TEXT = "SSL certificate and private key were successfully uploaded"
 
 
 class StubBMC:
-    """Replays canned (status, body) replies per path and records what it received."""
+    """
+    HTTPS server that replays canned (status, body) replies per path and records what it
+    received. The body of a redirect is also its target.
+    """
 
-    def __init__(self, replies):
+    def __init__(self, replies, tls_cert, tls_key):
         self.replies = replies
         self.received = b""
+        self.paths = []
         stub = self
 
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self):
+                stub.paths.append(self.path)
                 stub.received += bytes(self.headers)
                 stub.received += self.rfile.read(int(self.headers.get("Content-Length", 0)))
                 status, body = stub.replies[self.path].pop(0)
                 self.send_response(status)
                 self.send_header("X-Auth-Token", TOKEN)
+                if 300 <= status < 400:
+                    self.send_header("Location", body)
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 self.wfile.write(body.encode("utf8"))
 
             do_POST = do_GET
 
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(tls_cert, tls_key)
         self.server = HTTPServer(("127.0.0.1", 0), Handler)
+        self.server.socket = context.wrap_socket(self.server.socket, server_side=True)
         self.thread = threading.Thread(target=self.server.serve_forever)
+
+    @property
+    def url(self):
+        return f"https://127.0.0.1:{self.server.server_port}"
 
     def __enter__(self):
         self.thread.start()
@@ -85,7 +100,7 @@ def run_debug(stub, cert_file, key_file):
             sys.executable,
             smic.__file__,
             "--ipmi-url",
-            f"http://127.0.0.1:{stub.server.server_port}",
+            stub.url,
             "--model",
             "H13",
             "--key-file",
@@ -96,6 +111,7 @@ def run_debug(stub, cert_file, key_file):
             "admin",
             "--password",
             PASSWORD,
+            "--insecure",
             "--debug",
         ],
         stdout=subprocess.PIPE,
@@ -134,7 +150,7 @@ def test_debug_run_logs_requests_only(cert_files):
         RESET_PATH: [(503, "busy")],
     }
 
-    with StubBMC(replies) as stub:
+    with StubBMC(replies, cert_file, key_file) as stub:
         code, output = run_debug(stub, cert_file, key_file)
 
     assert code == 2
@@ -155,7 +171,7 @@ def test_failed_upload_prints_status_and_response_text(cert_files):
         UPLOAD_PATH: [(400, "GeneralError")],
     }
 
-    with StubBMC(replies) as stub:
+    with StubBMC(replies, cert_file, key_file) as stub:
         code, output = run_debug(stub, cert_file, key_file)
 
     assert code == 2
