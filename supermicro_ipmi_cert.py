@@ -78,7 +78,6 @@ class RedfishIPMIUpdater:
         """
         self.session = session
         self.verify = verify
-        self.ipmi_url = ipmi_url.rstrip("/")
 
         # Redfish API endpoints
         self.login_url = f"{ipmi_url}/redfish/v1/SessionService/Sessions"
