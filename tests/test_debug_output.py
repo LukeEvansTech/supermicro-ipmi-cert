@@ -1,0 +1,165 @@
+"""Runs the tool with --debug against a local stub BMC and checks what it prints."""
+
+import json
+import re
+import subprocess
+import sys
+import threading
+from datetime import timedelta
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+import pytest
+import supermicro_ipmi_cert as smic
+from tests.conftest import make_cert_pair
+
+# Joined at run time so that the file holds no credential-like literal.
+PASSWORD = "-".join(["stub", "bmc", "login"])
+TOKEN = "-".join(["stub", "session", "value"])
+
+LOGIN_PATH = "/redfish/v1/SessionService/Sessions"
+CERT_PATH = "/redfish/v1/UpdateService/Oem/Supermicro/SSLCert"
+UPLOAD_PATH = f"{CERT_PATH}/Actions/SmcSSLCert.Upload"
+RESET_PATH = "/redfish/v1/Managers/1/Actions/Manager.Reset"
+
+UPLOAD_OK_TEXT = "SSL certificate and private key were successfully uploaded"
+
+
+class StubBMC:
+    """Replays canned (status, body) replies per path and records what it received."""
+
+    def __init__(self, replies):
+        self.replies = replies
+        self.received = b""
+        stub = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                stub.received += bytes(self.headers)
+                stub.received += self.rfile.read(int(self.headers.get("Content-Length", 0)))
+                status, body = stub.replies[self.path].pop(0)
+                self.send_response(status)
+                self.send_header("X-Auth-Token", TOKEN)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body.encode("utf8"))
+
+            do_POST = do_GET
+
+        self.server = HTTPServer(("127.0.0.1", 0), Handler)
+        self.thread = threading.Thread(target=self.server.serve_forever)
+
+    def __enter__(self):
+        self.thread.start()
+        return self
+
+    def __exit__(self, *_exc):
+        self.server.shutdown()
+        self.thread.join()
+        self.server.server_close()
+
+
+@pytest.fixture
+def cert_files(tmp_path):
+    pem_cert, pem_key = make_cert_pair()
+    cert_file = tmp_path / "cert.pem"
+    key_file = tmp_path / "key.pem"
+    cert_file.write_bytes(pem_cert)
+    key_file.write_bytes(pem_key)
+    return cert_file, key_file
+
+
+def cert_info_body(valid_until):
+    vendor_format = "%b %d %H:%M:%S %Y GMT"
+    return json.dumps(
+        {
+            "VaildFrom": (valid_until - timedelta(days=90)).strftime(vendor_format),
+            "GoodTHRU": valid_until.strftime(vendor_format),
+        }
+    )
+
+
+def run_debug(stub, cert_file, key_file):
+    """Run the tool in its own process; return its exit code and everything it printed."""
+    result = subprocess.run(
+        [
+            sys.executable,
+            smic.__file__,
+            "--ipmi-url",
+            f"http://127.0.0.1:{stub.server.server_port}",
+            "--model",
+            "H13",
+            "--key-file",
+            str(key_file),
+            "--cert-file",
+            str(cert_file),
+            "--username",
+            "admin",
+            "--password",
+            PASSWORD,
+            "--debug",
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    return result.returncode, result.stdout
+
+
+def assert_sent_but_not_printed(stub, key_file, output):
+    key_lines = key_file.read_text().splitlines()
+    for value in [PASSWORD, TOKEN, *key_lines]:
+        # The stub must have received it, or its absence below proves nothing.
+        assert value.encode("utf8") in stub.received
+        # Compare outside the assert so that a failure does not print the value.
+        printed = value in output
+        assert not printed
+
+
+def assert_request_logged(output, method, path, status, size):
+    assert re.search(rf'"{method} {re.escape(path)} HTTP/\S+" {status} {size}\b', output)
+
+
+def test_debug_run_logs_requests_only(cert_files):
+    cert_file, key_file = cert_files
+    new_valid_until = smic.parse_valid_until(str(cert_file))
+    old_info = cert_info_body(new_valid_until - timedelta(days=60))
+    new_info = cert_info_body(new_valid_until)
+    replies = {
+        LOGIN_PATH: [(201, "{}")],
+        CERT_PATH: [(200, old_info), (200, new_info)],
+        UPLOAD_PATH: [(200, UPLOAD_OK_TEXT)],
+        # A refused reset ends the run before the TLS probe, which the stub cannot answer.
+        RESET_PATH: [(503, "busy")],
+    }
+
+    with StubBMC(replies) as stub:
+        code, output = run_debug(stub, cert_file, key_file)
+
+    assert code == 2
+    assert "ERROR: Reboot failed: 503" in output
+    assert_request_logged(output, "POST", LOGIN_PATH, 201, 2)
+    assert_request_logged(output, "GET", CERT_PATH, 200, len(old_info))
+    assert_request_logged(output, "POST", UPLOAD_PATH, 200, len(UPLOAD_OK_TEXT))
+    assert_request_logged(output, "POST", RESET_PATH, 503, 4)
+    assert_sent_but_not_printed(stub, key_file, output)
+
+
+def test_failed_upload_prints_status_and_response_text(cert_files):
+    cert_file, key_file = cert_files
+    new_valid_until = smic.parse_valid_until(str(cert_file))
+    replies = {
+        LOGIN_PATH: [(201, "{}")],
+        CERT_PATH: [(200, cert_info_body(new_valid_until - timedelta(days=60)))],
+        UPLOAD_PATH: [(400, "GeneralError")],
+    }
+
+    with StubBMC(replies) as stub:
+        code, output = run_debug(stub, cert_file, key_file)
+
+    assert code == 2
+    assert "ERROR: Upload failed. Status: 400" in output
+    assert "ERROR: Response: GeneralError" in output
+    assert_request_logged(output, "POST", UPLOAD_PATH, 400, len("GeneralError"))
+    assert_sent_but_not_printed(stub, key_file, output)

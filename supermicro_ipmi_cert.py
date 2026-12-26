@@ -195,7 +195,6 @@ class RedfishIPMIUpdater:
         if "SSL certificate and private key were successfully uploaded" not in result.text:
             print(f"ERROR: Upload failed. Status: {result.status_code}")
             print(f"ERROR: Response: {result.text}")
-            print(f"ERROR: Response headers: {result.headers}")
             return False
 
         print("SUCCESS: Certificate uploaded successfully!")
@@ -322,10 +321,7 @@ def main():
 
     # Enable debug logging if requested
     if args.debug:
-        import http.client as http_client
-
-        http_client.HTTPConnection.debuglevel = 1
-
+        # urllib3 logs one line per request: method, path, status, response size
         logging.basicConfig()
         logging.getLogger().setLevel(logging.DEBUG)
         requests_log = logging.getLogger("requests.packages.urllib3")
