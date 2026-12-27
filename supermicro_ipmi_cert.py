@@ -117,8 +117,6 @@ class RedfishIPMIUpdater:
         :param password: IPMI password
         :return: response object or False
         """
-        print(f"DEBUG: Logging in via Redfish to {self.login_url}")
-
         login_data = {"UserName": username, "Password": password}
 
         request_headers = {"Content-Type": "application/json"}
@@ -235,7 +233,6 @@ class RedfishIPMIUpdater:
 
         request_headers = {"X-Auth-Token": token}
 
-        print(f"DEBUG: Uploading to {self.upload_cert_url}")
         try:
             result = self.session.post(
                 self.upload_cert_url,
@@ -339,6 +336,14 @@ def https_url(value):
     """argparse type for --ipmi-url"""
     if not value.lower().startswith("https://"):
         raise argparse.ArgumentTypeError("the URL must start with https://")
+    try:
+        parsed = urlparse(value)
+        if not parsed.hostname or parsed.username is not None or "?" in value or "#" in value:
+            raise ValueError
+    except ValueError:
+        raise argparse.ArgumentTypeError(
+            "expected a BMC URL without user information, query or fragment"
+        ) from None
     return value
 
 
