@@ -64,7 +64,7 @@ def succeeded(response):
     True for a 2xx answer. Redirects are not followed, and requests counts a 3xx
     answer as ok, so an unfollowed redirect has to be ruled out here.
     """
-    return response.ok and not 300 <= response.status_code < 400
+    return 200 <= response.status_code < 300
 
 
 class RedfishIPMIUpdater:
@@ -237,7 +237,9 @@ class RedfishIPMIUpdater:
         print(f"DEBUG: Upload response status: {result.status_code}")
         self.logger.debug(f"Upload response status: {result.status_code}")
 
-        if "SSL certificate and private key were successfully uploaded" not in result.text:
+        if not succeeded(result) or (
+            "SSL certificate and private key were successfully uploaded" not in result.text
+        ):
             print(f"ERROR: Upload failed. Status: {result.status_code}")
             return False
 
