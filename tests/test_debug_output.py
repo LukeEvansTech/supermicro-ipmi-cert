@@ -1,4 +1,4 @@
-"""Runs the tool with --debug against a local stub BMC and checks what it prints."""
+"""Runs the tool with and without --debug against a local stub BMC and checks what it prints."""
 
 import json
 import re
@@ -93,7 +93,7 @@ def cert_info_body(valid_until):
     )
 
 
-def run_debug(stub, cert_file, key_file):
+def run_tool(stub, cert_file, key_file, debug):
     """Run the tool in its own process; return its exit code and everything it printed."""
     result = subprocess.run(
         [
@@ -112,7 +112,7 @@ def run_debug(stub, cert_file, key_file):
             "--password",
             PASSWORD,
             "--insecure",
-            "--debug",
+            *(["--debug"] if debug else []),
         ],
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
@@ -137,54 +137,67 @@ def assert_request_logged(output, method, path, status, size):
     assert re.search(rf'"{method} {re.escape(path)} HTTP/\S+" {status} {size}\b', output)
 
 
-def test_debug_run_logs_requests_only(cert_files):
+@pytest.mark.parametrize("debug", [False, True])
+def test_successful_upload_uses_reply_internally(cert_files, debug):
     cert_file, key_file = cert_files
     new_valid_until = smic.parse_valid_until(str(cert_file))
     old_info = cert_info_body(new_valid_until - timedelta(days=60))
     new_info = cert_info_body(new_valid_until)
+    reply = f"{UPLOAD_OK_TEXT} {TOKEN}"
     replies = {
         LOGIN_PATH: [(201, "{}")],
         CERT_PATH: [(200, old_info), (200, new_info)],
-        UPLOAD_PATH: [(200, UPLOAD_OK_TEXT + TOKEN)],
+        UPLOAD_PATH: [(200, reply)],
         # A refused reset ends the run before the TLS probe, which the stub cannot answer.
         RESET_PATH: [(503, "busy")],
     }
 
     with StubBMC(replies, cert_file, key_file) as stub:
-        code, output = run_debug(stub, cert_file, key_file)
+        code, output = run_tool(stub, cert_file, key_file, debug)
 
     assert code == 2
     assert "ERROR: Reboot failed: 503" in output
-    assert_request_logged(output, "POST", LOGIN_PATH, 201, 2)
-    assert_request_logged(output, "GET", CERT_PATH, 200, len(old_info))
-    assert_request_logged(output, "POST", UPLOAD_PATH, 200, len(UPLOAD_OK_TEXT + TOKEN))
-    assert_request_logged(output, "POST", RESET_PATH, 503, 4)
+    assert UPLOAD_OK_TEXT not in output
+    if debug:
+        assert_request_logged(output, "POST", LOGIN_PATH, 201, 2)
+        assert_request_logged(output, "GET", CERT_PATH, 200, len(old_info))
+        assert_request_logged(output, "POST", UPLOAD_PATH, 200, len(reply))
+        assert_request_logged(output, "POST", RESET_PATH, 503, 4)
     assert_sent_but_not_printed(stub, key_file, output)
 
 
-def test_failed_upload_prints_status_only(cert_files):
+@pytest.mark.parametrize("debug", [False, True])
+def test_failed_login_reports_status_only(cert_files, debug):
+    cert_file, key_file = cert_files
+    reply = f"login-detail {PASSWORD}"
+    with StubBMC({LOGIN_PATH: [(401, reply)]}, cert_file, key_file) as stub:
+        code, output = run_tool(stub, cert_file, key_file, debug)
+
+    assert code == 2
+    assert "ERROR: Login failed with status code: 401" in output
+    assert "login-detail" not in output
+    assert PASSWORD not in output
+    if debug:
+        assert_request_logged(output, "POST", LOGIN_PATH, 401, len(reply))
+
+
+@pytest.mark.parametrize("debug", [False, True])
+def test_failed_upload_reports_status_only(cert_files, debug):
     cert_file, key_file = cert_files
     new_valid_until = smic.parse_valid_until(str(cert_file))
+    reply = f"GeneralError {TOKEN}"
     replies = {
         LOGIN_PATH: [(201, "{}")],
         CERT_PATH: [(200, cert_info_body(new_valid_until - timedelta(days=60)))],
-        UPLOAD_PATH: [(400, TOKEN)],
+        UPLOAD_PATH: [(400, reply)],
     }
 
     with StubBMC(replies, cert_file, key_file) as stub:
-        code, output = run_debug(stub, cert_file, key_file)
+        code, output = run_tool(stub, cert_file, key_file, debug)
 
     assert code == 2
     assert "ERROR: Upload failed. Status: 400" in output
-    assert_request_logged(output, "POST", UPLOAD_PATH, 400, len(TOKEN))
+    assert "GeneralError" not in output
+    if debug:
+        assert_request_logged(output, "POST", UPLOAD_PATH, 400, len(reply))
     assert_sent_but_not_printed(stub, key_file, output)
-
-
-def test_failed_login_prints_status_only(cert_files):
-    cert_file, key_file = cert_files
-    with StubBMC({LOGIN_PATH: [(401, PASSWORD)]}, cert_file, key_file) as stub:
-        code, output = run_debug(stub, cert_file, key_file)
-
-    assert code == 2
-    assert "Login failed with status code: 401" in output
-    assert PASSWORD not in output
