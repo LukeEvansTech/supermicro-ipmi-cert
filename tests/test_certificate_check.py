@@ -1,5 +1,6 @@
 """Tests of --ca-file, --pin-sha256 and --insecure against a local HTTPS stub BMC."""
 
+import argparse
 import datetime
 import ipaddress
 from types import SimpleNamespace
@@ -253,7 +254,7 @@ def test_pin_mismatch_stops_before_the_login(monkeypatch, capsys, bmc):
 
     assert code == 2
     assert not stub.paths
-    assert "Fingerprints did not match" in capsys.readouterr().out
+    assert "Connection error during login: SSLError" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("options, notices", [([], 1), (["--insecure"], 0)])
@@ -330,3 +331,23 @@ def test_unusable_ca_file_is_refused(monkeypatch, capsys, bmc, ca_file):
 def test_url_without_https_is_refused(monkeypatch, capsys, bmc, url):
     assert run_main(monkeypatch, bmc, url, "--insecure") == 2
     assert "must start with https://" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("extra", ["?flag", "#section"])
+def test_base_url_excludes_query_and_fragment(extra):
+    with pytest.raises(argparse.ArgumentTypeError):
+        smic.https_url("https://unit.test" + extra)
+
+
+def test_base_url_excludes_user_info():
+    with pytest.raises(argparse.ArgumentTypeError):
+        smic.https_url("https://@unit.test")
+
+
+def test_quiet_output_omits_base_url(monkeypatch, capsys, bmc):
+    with bmc.start() as stub:
+        code = run_main(monkeypatch, bmc, stub.url, "--insecure")
+    assert code == 2
+    assert UPLOAD_PATH in stub.paths
+    captured = capsys.readouterr()
+    assert stub.url not in captured.out + captured.err

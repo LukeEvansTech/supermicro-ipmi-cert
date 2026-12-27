@@ -35,6 +35,7 @@ class StubBMC:
         self.replies = replies
         self.received = b""
         self.paths = []
+        self.extra_line = None
         stub = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -48,6 +49,9 @@ class StubBMC:
                 if 300 <= status < 400:
                     self.send_header("Location", body)
                 self.send_header("Content-Length", str(len(body)))
+                if stub.extra_line:
+                    self.flush_headers()
+                    self.wfile.write(stub.extra_line + b"\r\n")
                 self.end_headers()
                 self.wfile.write(body.encode("utf8"))
 
@@ -135,6 +139,29 @@ def assert_sent_but_not_printed(stub, key_file, output):
 
 def assert_request_logged(output, method, path, status, size):
     assert re.search(rf'"{method} {re.escape(path)} HTTP/\S+" {status} {size}\b', output)
+
+
+def test_debug_omits_unparsed_header_data(cert_files):
+    cert_file, key_file = cert_files
+    with StubBMC({LOGIN_PATH: [(401, "{}")]}, cert_file, key_file) as stub:
+        stub.extra_line = b"unparsed-test-marker"
+        code, output = run_tool(stub, cert_file, key_file, debug=True)
+    assert code == 2
+    assert_request_logged(output, "POST", LOGIN_PATH, 401, 2)
+    assert "unparsed-test-marker" not in output
+
+
+def test_request_error_prints_only_category(monkeypatch, capsys):
+    def reject(*_args, **_kwargs):
+        raise ValueError("request-test-marker")
+
+    session = smic.requests.Session()
+    monkeypatch.setattr(session, "get", reject)
+    updater = smic.RedfishIPMIUpdater(session, "")
+    assert updater.get_ipmi_cert_info(TOKEN) is False
+    output = capsys.readouterr().out
+    assert "ValueError" in output
+    assert "request-test-marker" not in output
 
 
 @pytest.mark.parametrize("debug", [False, True])

@@ -17,6 +17,8 @@ talos-cluster pins the image as `<version>@sha256:<digest>` in the deploy Config
 
 ## Running it manually
 
+Put the trusted root and issuing intermediate for the current BMC certificate in `ca.pem` alongside the two input files. The name in the URL must match the current certificate.
+
 ```console
 docker run --rm \
   -v "$PWD:/certs:ro" \
@@ -25,6 +27,7 @@ docker run --rm \
   --model H13 \
   --key-file /certs/privkey.pem \
   --cert-file /certs/cert.pem \
+  --ca-file /certs/ca.pem \
   --username ADMIN \
   --password '...'
 ```

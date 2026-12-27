@@ -48,13 +48,13 @@ The file needs no change at a renewal as long as it holds the intermediate that 
 
 ### With a pin
 
-The pin is the SHA-256 fingerprint of the DER form of the certificate, as 64 hex digits, with or without colons, in upper or lower case. Read it from the BMC, and take the part after the `=`:
+The pin is the SHA-256 fingerprint of the DER form of the certificate, as 64 hex digits, with or without colons, in upper or lower case. First obtain the expected fingerprint from a trusted console or the saved certificate currently installed on the BMC. Compare it with the value after the `=` below. Stop if the values differ or independent confirmation is unavailable.
 
 ```console
 openssl s_client -connect bmc.example.com:443 </dev/null 2>/dev/null | openssl x509 -noout -fingerprint -sha256
 ```
 
-Compare it with the certificate you deployed last, when you still have the file:
+To read the expected value from the saved certificate, use the file from the previous deployment.
 
 ```console
 openssl x509 -in cert.pem -noout -fingerprint -sha256
