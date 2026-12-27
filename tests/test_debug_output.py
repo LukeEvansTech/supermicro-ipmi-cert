@@ -145,7 +145,7 @@ def test_debug_run_logs_requests_only(cert_files):
     replies = {
         LOGIN_PATH: [(201, "{}")],
         CERT_PATH: [(200, old_info), (200, new_info)],
-        UPLOAD_PATH: [(200, UPLOAD_OK_TEXT)],
+        UPLOAD_PATH: [(200, UPLOAD_OK_TEXT + TOKEN)],
         # A refused reset ends the run before the TLS probe, which the stub cannot answer.
         RESET_PATH: [(503, "busy")],
     }
@@ -157,18 +157,18 @@ def test_debug_run_logs_requests_only(cert_files):
     assert "ERROR: Reboot failed: 503" in output
     assert_request_logged(output, "POST", LOGIN_PATH, 201, 2)
     assert_request_logged(output, "GET", CERT_PATH, 200, len(old_info))
-    assert_request_logged(output, "POST", UPLOAD_PATH, 200, len(UPLOAD_OK_TEXT))
+    assert_request_logged(output, "POST", UPLOAD_PATH, 200, len(UPLOAD_OK_TEXT + TOKEN))
     assert_request_logged(output, "POST", RESET_PATH, 503, 4)
     assert_sent_but_not_printed(stub, key_file, output)
 
 
-def test_failed_upload_prints_status_and_response_text(cert_files):
+def test_failed_upload_prints_status_only(cert_files):
     cert_file, key_file = cert_files
     new_valid_until = smic.parse_valid_until(str(cert_file))
     replies = {
         LOGIN_PATH: [(201, "{}")],
         CERT_PATH: [(200, cert_info_body(new_valid_until - timedelta(days=60)))],
-        UPLOAD_PATH: [(400, "GeneralError")],
+        UPLOAD_PATH: [(400, TOKEN)],
     }
 
     with StubBMC(replies, cert_file, key_file) as stub:
@@ -176,6 +176,15 @@ def test_failed_upload_prints_status_and_response_text(cert_files):
 
     assert code == 2
     assert "ERROR: Upload failed. Status: 400" in output
-    assert "ERROR: Response: GeneralError" in output
-    assert_request_logged(output, "POST", UPLOAD_PATH, 400, len("GeneralError"))
+    assert_request_logged(output, "POST", UPLOAD_PATH, 400, len(TOKEN))
     assert_sent_but_not_printed(stub, key_file, output)
+
+
+def test_failed_login_prints_status_only(cert_files):
+    cert_file, key_file = cert_files
+    with StubBMC({LOGIN_PATH: [(401, PASSWORD)]}, cert_file, key_file) as stub:
+        code, output = run_debug(stub, cert_file, key_file)
+
+    assert code == 2
+    assert "Login failed with status code: 401" in output
+    assert PASSWORD not in output

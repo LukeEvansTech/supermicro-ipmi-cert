@@ -72,7 +72,7 @@ The tool does not follow redirects. A redirect in answer to a Redfish request co
 
 ## Debug output
 
-`--debug` adds one log line per Redfish request with the method, URL path, HTTP status and response size. The tool's own messages, including the BMC's response text when an upload fails, are printed with or without it. Request headers, request bodies and response headers are not logged.
+`--debug` adds one log line per Redfish request with the method, URL path, HTTP status and response size. Login and upload failures show the status code. Request and response headers and bodies are omitted.
 
 ## Exit codes
 

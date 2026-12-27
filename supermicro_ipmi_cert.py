@@ -122,7 +122,6 @@ class RedfishIPMIUpdater:
 
         if not succeeded(result):
             print(f"ERROR: Login failed with status code: {result.status_code}")
-            print(f"ERROR: Response: {result.text}")
             return False
 
         print("DEBUG: Login successful, got auth token")
@@ -236,13 +235,10 @@ class RedfishIPMIUpdater:
             return False
 
         print(f"DEBUG: Upload response status: {result.status_code}")
-        print(f"DEBUG: Upload response text: {result.text}")
         self.logger.debug(f"Upload response status: {result.status_code}")
-        self.logger.debug(f"Upload response text: {result.text}")
 
         if "SSL certificate and private key were successfully uploaded" not in result.text:
             print(f"ERROR: Upload failed. Status: {result.status_code}")
-            print(f"ERROR: Response: {result.text}")
             return False
 
         print("SUCCESS: Certificate uploaded successfully!")
