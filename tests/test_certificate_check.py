@@ -270,6 +270,17 @@ def test_run_without_a_check(monkeypatch, capsys, bmc, warnings_disabled, option
     assert len(warnings_disabled) == 1
 
 
+@pytest.mark.parametrize("status", [307, 308, 400, 503])
+def test_upload_requires_success_status(monkeypatch, capsys, bmc, status):
+    replies = {UPLOAD_PATH: [(status, UPLOAD_OK_TEXT)]}
+    with bmc.start(replies=replies) as stub:
+        code = run_main(monkeypatch, bmc, stub.url, "--insecure")
+
+    assert code == 2
+    assert stub.paths == [LOGIN_PATH, CERT_PATH, UPLOAD_PATH]
+    assert f"Upload failed. Status: {status}" in capsys.readouterr().out
+
+
 def test_redirect_is_not_followed(monkeypatch, capsys, bmc):
     replies = {LOGIN_PATH: [(307, "/elsewhere")], "/elsewhere": [(201, "{}")]}
     with bmc.start(replies=replies) as stub:
