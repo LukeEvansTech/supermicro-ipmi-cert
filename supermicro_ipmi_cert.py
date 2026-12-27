@@ -59,6 +59,22 @@ class PinnedCertAdapter(HTTPAdapter):
         return super().proxy_manager_for(proxy, **proxy_kwargs)
 
 
+def log_response(response, **_kwargs):
+    """Log only the request method, endpoint, status and response size."""
+    request = response.request
+    path = urlparse(request.url).path
+    _, prefix, action = path.rpartition("/redfish/v1/")
+    endpoint = prefix + action if prefix else "/"
+    logging.getLogger("RedfishIPMIUpdater").debug(
+        '"%s %s HTTP/%d.%d" %d %d',
+        request.method,
+        endpoint,
+        *divmod(response.raw.version, 10),
+        response.status_code,
+        len(response.content),
+    )
+
+
 def succeeded(response):
     """
     True for a 2xx answer. Redirects are not followed, and requests counts a 3xx
@@ -117,7 +133,7 @@ class RedfishIPMIUpdater:
                 allow_redirects=False,
             )
         except Exception as e:
-            print(f"ERROR: Connection error during login: {e}")
+            print(f"ERROR: Connection error during login: {type(e).__name__}")
             return False
 
         if not succeeded(result):
@@ -144,7 +160,7 @@ class RedfishIPMIUpdater:
                 allow_redirects=False,
             )
         except Exception as e:
-            print(f"ERROR: Error getting cert info: {e}")
+            print(f"ERROR: Error getting cert info: {type(e).__name__}")
             return False
 
         if not succeeded(r):
@@ -162,8 +178,7 @@ class RedfishIPMIUpdater:
 
             return {"has_cert": True, "valid_from": valid_from, "valid_until": valid_until}
         except Exception as e:
-            print(f"ERROR: Error parsing cert info: {e}")
-            self.logger.error(f"Error parsing cert info: {e}")
+            print(f"ERROR: Error parsing cert info: {type(e).__name__}")
             return False
 
     def upload_cert(self, key_file, cert_file, token):
@@ -231,7 +246,7 @@ class RedfishIPMIUpdater:
                 allow_redirects=False,
             )
         except Exception as e:
-            print(f"ERROR: Upload error: {e}")
+            print(f"ERROR: Upload error: {type(e).__name__}")
             return False
 
         print(f"DEBUG: Upload response status: {result.status_code}")
@@ -269,7 +284,7 @@ class RedfishIPMIUpdater:
                 allow_redirects=False,
             )
         except Exception as e:
-            print(f"ERROR: Reboot error: {e}")
+            print(f"ERROR: Reboot error: {type(e).__name__}")
             return False
 
         if not succeeded(result):
@@ -315,7 +330,7 @@ def wait_for_served_cert(host, expected_fingerprint, timeout_seconds=240, interv
                 return True
             print("DEBUG: Served certificate does not match uploaded certificate yet")
         except Exception as e:
-            print(f"DEBUG: TLS probe failed ({e}), IPMI likely still rebooting")
+            print(f"DEBUG: TLS probe failed ({type(e).__name__}), IPMI likely still rebooting")
         time.sleep(interval)
     return False
 
@@ -412,15 +427,6 @@ def main():
     if args.model.upper() in ["X13", "H13"] and not args.quiet:
         print(f"Note: {args.model.upper()} uses same Redfish API as X12")
 
-    # Enable debug logging if requested
-    if args.debug:
-        # urllib3 logs one line per request: method, path, status, response size
-        logging.basicConfig()
-        logging.getLogger().setLevel(logging.DEBUG)
-        requests_log = logging.getLogger("requests.packages.urllib3")
-        requests_log.setLevel(logging.DEBUG)
-        requests_log.propagate = True
-
     if args.ca_file is None and args.pin_sha256 is None:
         # Disable SSL warnings (IPMI certs are often self-signed)
         requests.packages.urllib3.disable_warnings(
@@ -442,6 +448,10 @@ def main():
     if args.debug:
         debug_log = logging.getLogger("RedfishIPMIUpdater")
         debug_log.setLevel(logging.DEBUG)
+        debug_log.propagate = False
+        if not debug_log.handlers:
+            debug_log.addHandler(logging.StreamHandler())
+        session.hooks["response"].append(log_response)
         updater.setLogger(debug_log)
 
     # Login
@@ -453,7 +463,7 @@ def main():
     try:
         token = login_response.headers["X-Auth-Token"]
     except Exception as e:
-        print(f"ERROR: Failed to get auth token: {e}")
+        print(f"ERROR: Failed to get auth token: {type(e).__name__}")
         exit(2)
 
     # Get current certificate info
@@ -483,7 +493,7 @@ def main():
             try:
                 served_matches = get_served_fingerprint(ipmi_host) == new_fingerprint
             except Exception as e:
-                print(f"WARNING: Could not read served certificate: {e}")
+                print(f"WARNING: Could not read served certificate: {type(e).__name__}")
                 served_matches = False
             if served_matches:
                 print("New cert matches existing cert and it is being served, nothing to do")

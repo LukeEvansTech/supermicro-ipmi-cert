@@ -253,7 +253,7 @@ def test_pin_mismatch_stops_before_the_login(monkeypatch, capsys, bmc):
 
     assert code == 2
     assert not stub.paths
-    assert "Fingerprints did not match" in capsys.readouterr().out
+    assert "Connection error during login: SSLError" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("options, notices", [([], 1), (["--insecure"], 0)])
