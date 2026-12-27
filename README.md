@@ -20,7 +20,7 @@ These BMCs accept **exactly one certificate** — the leaf. This is firmware beh
 - The OEM `SmcSSLCert.Upload` action returns `400 GeneralError` for any multi-cert PEM (tested with a full chain and with a minimal leaf+intermediate).
 - The standard Redfish `CertificateService.ReplaceCertificate` only pairs with its own `GenerateCSR` flow, so it cannot install an externally keyed certificate either.
 
-Consequence: the BMC always serves a chainless leaf. Browsers repair the chain via AIA fetching; strict TLS clients (Go, cURL, monitoring probes) fail with "unknown authority" and must skip chain verification when probing these endpoints.
+The BMC serves only the leaf certificate. Clients that do not fetch the intermediate can verify the chain with a local CA bundle containing the issuing intermediate and trusted root.
 
 ## Usage
 

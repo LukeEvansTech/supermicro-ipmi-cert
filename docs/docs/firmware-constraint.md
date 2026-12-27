@@ -12,8 +12,8 @@ Do not "fix" the leaf-only upload in the tool; the firmware will reject anything
 The BMC always serves a **chainless leaf**:
 
 - Browsers repair the chain themselves via AIA fetching, so interactive use looks fine.
-- Strict TLS clients — Go, cURL, monitoring probes — fail with "unknown authority" because there is no intermediate to chain with.
-- Monitoring must therefore probe these endpoints **without chain verification**, harvesting expiry rather than validating trust. (In the author's estate, a dedicated blackbox-exporter module with `insecure_skip_verify` covers the BMC fleet, while devices that serve a full chain stay on a verifying probe.)
+- Clients that cannot obtain the intermediate need it in their local CA bundle alongside the trusted root.
+- For the updater, pass that bundle with `--ca-file`. Monitoring probes can use the same bundle when configured to check the certificate name and chain.
 
 ## Vendor quirks worth knowing
 
