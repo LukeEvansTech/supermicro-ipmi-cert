@@ -64,7 +64,7 @@ The pin is that of the certificate the BMC serves **before** the upload. It ther
 
 ### After the restart
 
-The polls of port 443 that compare the served certificate with the uploaded one only complete a TLS handshake and read the certificate. They send no request, so none of the three options applies to them.
+Both certificate checks use the HTTPS port in `--ipmi-url` (443 by default). They complete a TLS handshake and read the certificate. They send no request, so none of the three options applies to them.
 
 ### Redirects
 

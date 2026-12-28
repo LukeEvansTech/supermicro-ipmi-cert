@@ -77,7 +77,7 @@ def bmc(tmp_path):
     """
     Files of a BMC that serves only its leaf certificate, and of the certificate to deploy.
     `start` returns a stub that answers a whole upload run; the refused reset ends the run
-    before the TLS probe of port 443, which the stub cannot answer.
+    before the post-reboot TLS probe.
     """
     root = issue("root.test")
     intermediate = issue("intermediate.test", root)
@@ -337,6 +337,12 @@ def test_url_without_https_is_refused(monkeypatch, capsys, bmc, url):
 def test_base_url_excludes_query_and_fragment(extra):
     with pytest.raises(argparse.ArgumentTypeError):
         smic.https_url("https://unit.test" + extra)
+
+
+@pytest.mark.parametrize("port", ["", "0", "65536", "invalid"])
+def test_base_url_rejects_invalid_port(port):
+    with pytest.raises(argparse.ArgumentTypeError):
+        smic.https_url(f"https://unit.test:{port}")
 
 
 def test_base_url_excludes_user_info():

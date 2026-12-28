@@ -27,8 +27,9 @@ class Recorder:
         monkeypatch.setattr(smic.RedfishIPMIUpdater, "get_ipmi_cert_info", self._cert_info)
         monkeypatch.setattr(smic.RedfishIPMIUpdater, "upload_cert", self._upload)
         monkeypatch.setattr(smic.RedfishIPMIUpdater, "reboot_ipmi", self._reboot)
-        monkeypatch.setattr(smic, "get_served_fingerprint", self._served)
-        monkeypatch.setattr(smic, "wait_for_served_cert", self._wait)
+        if served_fingerprint is not None:
+            monkeypatch.setattr(smic, "get_served_fingerprint", self._served)
+            monkeypatch.setattr(smic, "wait_for_served_cert", self._wait)
         self._served_fp = served_fingerprint
         self._reboot_ok = reboot_ok
         self._wait_ok = wait_ok
@@ -48,7 +49,7 @@ class Recorder:
         self.calls.append("reboot")
         return self._reboot_ok
 
-    def _served(self, _host):
+    def _served(self, _host, _port=443):
         self.calls.append("served_probe")
         return self._served_fp
 
@@ -67,11 +68,11 @@ def cert_files(tmp_path):
     return cert_file, key_file, pem_cert
 
 
-def run_main(monkeypatch, cert_file, key_file):
+def run_main(monkeypatch, cert_file, key_file, url="https://bmc.test"):
     argv = [
         "supermicro_ipmi_cert.py",
         "--ipmi-url",
-        "https://bmc.test",
+        url,
         "--model",
         "H13",
         "--key-file",
@@ -120,6 +121,37 @@ def test_stored_current_but_served_stale_reboots_without_upload(monkeypatch, cer
     assert "upload" not in rec.calls
     assert "reboot" in rec.calls
     assert "wait" in rec.calls
+
+
+@pytest.mark.parametrize(
+    ("url", "address"),
+    [
+        ("https://bmc.test", ("bmc.test", 443)),
+        ("https://bmc.test:8443/", ("bmc.test", 8443)),
+        ("https://[2001:db8::1]:9443", ("2001:db8::1", 9443)),
+    ],
+)
+def test_both_probes_use_configured_endpoint(monkeypatch, cert_files, url, address):
+    cert_file, key_file, pem = cert_files
+    stored = smic.parse_valid_until(str(cert_file))
+    rec = Recorder(monkeypatch, stored_valid_until_seq=[stored], served_fingerprint=None)
+    stale, _ = make_cert_pair()
+    probes = []
+
+    def serve(endpoint, timeout):
+        probes.append((endpoint, timeout))
+        # A different listener already serves the new leaf.
+        if endpoint == address and "reboot" not in rec.calls:
+            return stale.decode()
+        return pem.decode()
+
+    monkeypatch.setattr(smic.ssl, "get_server_certificate", serve)
+    monkeypatch.setattr(smic.time, "sleep", lambda _: pytest.fail("unexpected retry"))
+    run_main(monkeypatch, cert_file, key_file, url)
+
+    assert probes == [(address, smic.REQUEST_TIMEOUT)] * 2
+    assert "reboot" in rec.calls
+    assert "upload" not in rec.calls
 
 
 def test_new_cert_uploads_reboots_and_verifies(monkeypatch, cert_files):

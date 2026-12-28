@@ -314,16 +314,16 @@ def get_served_fingerprint(host, port=443):
     return cert_fingerprint(pem.encode("utf8"))
 
 
-def wait_for_served_cert(host, expected_fingerprint, timeout_seconds=240, interval=10):
+def wait_for_served_cert(host, expected_fingerprint, timeout_seconds=240, interval=10, *, port=443):
     """
-    Poll host:443 until the served certificate matches the expected fingerprint.
+    Poll the configured HTTPS endpoint until the served certificate matches the expected fingerprint.
     The IPMI drops TLS entirely while rebooting, so connection errors are expected.
     :return: bool
     """
     deadline = time.time() + timeout_seconds
     while time.time() < deadline:
         try:
-            if get_served_fingerprint(host) == expected_fingerprint:
+            if get_served_fingerprint(host, port) == expected_fingerprint:
                 return True
             print("DEBUG: Served certificate does not match uploaded certificate yet")
         except Exception as e:
@@ -344,7 +344,12 @@ def https_url(value):
         raise argparse.ArgumentTypeError(
             "expected a BMC URL without user information, query or fragment"
         ) from None
-    return value
+    try:
+        if parsed.netloc.endswith(":") or parsed.port == 0:
+            raise ValueError
+    except ValueError:
+        raise argparse.ArgumentTypeError("expected an HTTPS port from 1 to 65535") from None
+    return parsed
 
 
 def sha256_pin(value):
@@ -417,9 +422,9 @@ def main():
             print(f"ERROR: --ca-file '{args.ca_file}' can't be used: {e}")
             exit(2)
 
-    # Normalize URL
-    if args.ipmi_url.endswith("/"):
-        args.ipmi_url = args.ipmi_url[:-1]
+    ipmi_url = args.ipmi_url.geturl().removesuffix("/")
+    ipmi_host = args.ipmi_url.hostname
+    ipmi_port = args.ipmi_url.port or 443
 
     # Validate model
     if args.model.upper() not in ["X12", "X13", "H13"]:
@@ -448,7 +453,7 @@ def main():
     session = requests.session()
     if args.pin_sha256 is not None:
         session.mount("https://", PinnedCertAdapter(args.pin_sha256))
-    updater = RedfishIPMIUpdater(session, args.ipmi_url, verify=args.ca_file or False)
+    updater = RedfishIPMIUpdater(session, ipmi_url, verify=args.ca_file or False)
 
     if args.debug:
         debug_log = logging.getLogger("RedfishIPMIUpdater")
@@ -485,7 +490,6 @@ def main():
     new_valid_until = parse_valid_until(args.cert_file)
     with open(args.cert_file, "rb") as fh:
         new_fingerprint = cert_fingerprint(fh.read())
-    ipmi_host = urlparse(args.ipmi_url).hostname
 
     needs_upload = True
     if current_valid_until == new_valid_until:
@@ -496,7 +500,7 @@ def main():
             # earlier upload whose reboot never took effect leaves the old
             # certificate live. Only the socket is authoritative.
             try:
-                served_matches = get_served_fingerprint(ipmi_host) == new_fingerprint
+                served_matches = get_served_fingerprint(ipmi_host, ipmi_port) == new_fingerprint
             except Exception as e:
                 print(f"WARNING: Could not read served certificate: {type(e).__name__}")
                 served_matches = False
@@ -547,7 +551,7 @@ def main():
 
         if not args.quiet:
             print("Waiting for IPMI to come back serving the new certificate...")
-        if not wait_for_served_cert(ipmi_host, new_fingerprint):
+        if not wait_for_served_cert(ipmi_host, new_fingerprint, port=ipmi_port):
             print("ERROR: IPMI did not serve the uploaded certificate after reboot!")
             exit(2)
         if not args.quiet:
