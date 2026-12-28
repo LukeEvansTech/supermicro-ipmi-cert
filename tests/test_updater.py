@@ -125,8 +125,8 @@ def test_cert_info_returns_false_on_http_error():
 def test_wait_retries_through_connection_errors_then_matches(monkeypatch):
     attempts = []
 
-    def fake_served(host):
-        attempts.append(host)
+    def fake_served(host, port):
+        attempts.append((host, port))
         if len(attempts) == 1:
             raise ConnectionResetError("BMC rebooting")
         if len(attempts) == 2:
@@ -137,13 +137,13 @@ def test_wait_retries_through_connection_errors_then_matches(monkeypatch):
     monkeypatch.setattr(smic.time, "sleep", lambda _s: None)
 
     assert smic.wait_for_served_cert("bmc.test", "MATCH", timeout_seconds=60) is True
-    assert len(attempts) == 3
+    assert attempts == [("bmc.test", 443)] * 3
 
 
 def test_wait_returns_false_when_deadline_already_passed(monkeypatch):
     monkeypatch.setattr(
         smic,
         "get_served_fingerprint",
-        lambda _h: (_ for _ in ()).throw(AssertionError("must not probe")),
+        lambda _h, _p: (_ for _ in ()).throw(AssertionError("must not probe")),
     )
     assert smic.wait_for_served_cert("bmc.test", "MATCH", timeout_seconds=0) is False
