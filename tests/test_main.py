@@ -83,6 +83,7 @@ def run_main(monkeypatch, cert_file, key_file, url="https://bmc.test"):
         "admin",
         "--password",
         "secret",
+        "--insecure",
         "--quiet",
     ]
     monkeypatch.setattr("sys.argv", argv)
@@ -243,6 +244,7 @@ def test_no_reboot_flag_skips_reboot_and_wait(monkeypatch, cert_files):
             "admin",
             "--password",
             "secret",
+            "--insecure",
             "--quiet",
         ]
         + argv_extra,

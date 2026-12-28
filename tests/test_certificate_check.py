@@ -202,13 +202,12 @@ def test_pin_also_applies_through_a_proxy():
 # ── whole runs ────────────────────────────────────────────────────────────
 
 
-def test_ca_file_run(monkeypatch, capsys, bmc, warnings_disabled):
+def test_ca_file_run(monkeypatch, bmc, warnings_disabled):
     with bmc.start() as stub:
         code = run_main(monkeypatch, bmc, stub.url, "--ca-file", bmc.path("ca.pem"))
 
     assert code == 2
     assert stub.paths == ALL_PATHS
-    assert smic.NO_CHECK_NOTICE not in capsys.readouterr().err
     assert not warnings_disabled
 
 
@@ -238,13 +237,12 @@ def test_ca_file_mismatch_stops_before_the_login(monkeypatch, capsys, bmc, serve
         lambda pin: pin.replace(":", "").lower(),
     ],
 )
-def test_pin_run(monkeypatch, capsys, bmc, warnings_disabled, written_as):
+def test_pin_run(monkeypatch, bmc, warnings_disabled, written_as):
     with bmc.start() as stub:
         code = run_main(monkeypatch, bmc, stub.url, "--pin-sha256", written_as(bmc.fingerprint))
 
     assert code == 2
     assert stub.paths == ALL_PATHS
-    assert smic.NO_CHECK_NOTICE not in capsys.readouterr().err
     assert not warnings_disabled
 
 
@@ -257,18 +255,23 @@ def test_pin_mismatch_stops_before_the_login(monkeypatch, capsys, bmc):
     assert "Connection error during login: SSLError" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("options, notices", [([], 1), (["--insecure"], 0)])
-def test_run_without_a_check(monkeypatch, capsys, bmc, warnings_disabled, options, notices):
+def test_insecure_run(monkeypatch, bmc, warnings_disabled):
     with bmc.start() as stub:
-        code = run_main(monkeypatch, bmc, stub.url, *options)
+        code = run_main(monkeypatch, bmc, stub.url, "--insecure")
 
-    captured = capsys.readouterr()
     assert code == 2
     assert stub.paths == ALL_PATHS
-    # run_main() passes --quiet, which does not silence the notice.
-    assert captured.err.splitlines().count(smic.NO_CHECK_NOTICE) == notices
-    assert smic.NO_CHECK_NOTICE not in captured.out
     assert len(warnings_disabled) == 1
+
+
+def test_run_without_an_option_stops_before_the_login(monkeypatch, capsys, bmc, warnings_disabled):
+    with bmc.start() as stub:
+        code = run_main(monkeypatch, bmc, stub.url)
+
+    assert code == 2
+    assert not stub.paths
+    assert smic.CHECK_REQUIRED in capsys.readouterr().err
+    assert not warnings_disabled
 
 
 @pytest.mark.parametrize("status", [307, 308, 400, 503])

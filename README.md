@@ -50,10 +50,10 @@ python3 supermicro_ipmi_cert.py \
 
 ### Checking the BMC's certificate
 
-Pass one of `--ca-file`, `--pin-sha256` and `--insecure`. With the first two, the BMC's certificate is checked on every Redfish request before anything is sent. Without any of the three, the certificate is not checked and the tool prints a notice on stderr: a later major version will require one of them.
+One of `--ca-file`, `--pin-sha256` and `--insecure` is required. With the first two, the BMC's certificate is checked on every Redfish request before anything is sent. Without any of the three the tool stops with exit code 2 and sends nothing. Before 1.0.0 it ran without a check; add `--insecure` to keep that behaviour.
 
 - `--ca-file`: the BMC serves only its leaf certificate, so the file must hold the intermediate certificate as well as the root. It needs no change at a renewal as long as it holds the intermediate that issues the new certificate, which makes it the easier choice for renewals.
-- `--pin-sha256`: the fingerprint of the certificate the BMC serves _before_ the upload, so it changes with every deployment. Get the expected fingerprint from the saved certificate currently installed on the BMC or from its trusted console. Use the value below only after it matches that independent source. Stop if you cannot confirm it.
+- `--pin-sha256`: the fingerprint of the certificate the BMC serves _before_ the upload, so it changes with every deployment. Get the expected fingerprint from the saved certificate currently installed on the BMC or from its trusted console. Use the value below only after it matches that independent source. Stop if you cannot confirm it. This is also the option for a new BMC that still has its self-signed certificate.
 
 ```console
 openssl s_client -connect bmc.example.com:443 </dev/null 2>/dev/null | openssl x509 -noout -fingerprint -sha256

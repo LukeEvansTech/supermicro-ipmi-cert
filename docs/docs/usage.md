@@ -28,7 +28,7 @@ python3 supermicro_ipmi_cert.py \
 
 ## Checking the BMC's certificate
 
-Pass one of these three options. They exclude each other.
+One of these three options is required. They exclude each other.
 
 | Option             | What the BMC's certificate must be                                                   |
 | ------------------ | ------------------------------------------------------------------------------------ |
@@ -38,7 +38,15 @@ Pass one of these three options. They exclude each other.
 
 With `--ca-file` and `--pin-sha256` the check runs on every Redfish request, after the TLS handshake and before the request is sent. If it fails at the login, the tool stops with exit code 2 and has sent neither the password nor the key.
 
-Without any of the three, the certificate is not checked and the tool prints one notice line on stderr, also with `--quiet`. A later major version will require one of the options, so add one to existing calls.
+Without any of the three the tool stops with exit code 2 before it contacts the BMC.
+
+### Upgrading from 0.x
+
+Before 1.0.0 a call without any of the three options ran without a check and printed a notice. Add one of the options to every call before the upgrade; current 0.3.0 images accept them too. `--insecure` keeps the old behaviour.
+
+### The first run on a new BMC
+
+A new BMC has a self-signed certificate that no CA file covers. Use `--pin-sha256` for the first run, with the fingerprint of that certificate read over a trusted path, such as the console or a direct cable. After that run the BMC serves the certificate that the tool installed, so later runs can use `--ca-file`.
 
 ### With a CA file
 
