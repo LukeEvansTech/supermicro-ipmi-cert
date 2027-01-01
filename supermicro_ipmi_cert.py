@@ -17,7 +17,6 @@ import logging
 import os
 import re
 import ssl
-import sys
 import time
 from datetime import datetime
 from urllib.parse import urlparse
@@ -31,9 +30,10 @@ REQUEST_TIMEOUT = 30.0
 # responding, and may bounce its web backend as part of it.
 UPLOAD_TIMEOUT = 180.0
 
-NO_CHECK_NOTICE = (
-    "NOTICE: the certificate of the BMC is not checked. Pass one of --ca-file, --pin-sha256 "
-    "or --insecure; a later major version will require one of the three."
+CHECK_REQUIRED = (
+    "choose how to check the certificate of the BMC: --ca-file PATH for a certificate from a CA, "
+    "--pin-sha256 HEX for one that no CA vouches for, such as the self-signed certificate of a "
+    "new BMC, or --insecure for no check"
 )
 
 
@@ -374,7 +374,7 @@ def main():
     parser.add_argument("--cert-file", required=True, help="X.509 Certificate filename")
     parser.add_argument("--username", required=True, help="IPMI username with admin access")
     parser.add_argument("--password", required=True, help="IPMI user password")
-    # One of these at most: a pin already names the exact certificate, and urllib3
+    # Exactly one of these: a pin already names the exact certificate, and urllib3
     # skips the host name check of --ca-file when it is given a fingerprint.
     cert_check = parser.add_mutually_exclusive_group()
     cert_check.add_argument(
@@ -403,6 +403,11 @@ def main():
     parser.add_argument("--debug", action="store_true", help="Enable debug logging")
 
     args = parser.parse_args()
+
+    # Not required=True on the group: its message only lists the option names, and a
+    # caller that upgrades has to know which one fits.
+    if args.ca_file is None and args.pin_sha256 is None and not args.insecure:
+        parser.error(CHECK_REQUIRED)
 
     # Validate files exist
     if not os.path.isfile(args.key_file):
@@ -437,14 +442,11 @@ def main():
     if args.model.upper() in ["X13", "H13"] and not args.quiet:
         print(f"Note: {args.model.upper()} uses same Redfish API as X12")
 
-    if args.ca_file is None and args.pin_sha256 is None:
-        # Disable SSL warnings (IPMI certs are often self-signed)
+    if args.insecure:
+        # The caller asked for no check, so a warning per request adds nothing
         requests.packages.urllib3.disable_warnings(
             requests.packages.urllib3.exceptions.InsecureRequestWarning
         )
-        if not args.insecure:
-            # On stderr and regardless of --quiet: a caller has to change its arguments
-            print(NO_CHECK_NOTICE, file=sys.stderr)
 
     # Create updater
     if not args.quiet:
